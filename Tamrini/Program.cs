@@ -9,29 +9,48 @@ namespace Tamrini
         {
             var container = new ManualDependencyInjection();
 
-            container.AddSingleton<Engine, Engine>();
+            container.AddSingleton<IEngine, Engine>();
 
-            container.AddSingleton<Car, Car>();
+            container.AddTransient<Car, Car>();
+
+            Console.WriteLine("Services registered");
 
             var car1 = container.GetRequiredService<Car>();
 
             var car2 = container.GetRequiredService<Car>();
 
-            Console.WriteLine(ReferenceEquals(car1, car2));
+            Console.WriteLine(
+                $"Same car: {ReferenceEquals(car1, car2)}");
+
+            Console.WriteLine(
+                $"Same engine ID: {car1.EngineId == car2.EngineId}");
         }
     }
 
-    public class ManualDependencyInjection
+    public sealed class ManualDependencyInjection
     {
-        private readonly Dictionary<Type, Type> _registrations = new();
+        private readonly Dictionary<Type, ServiceDescriptor> _registrations = new();
 
-        private readonly Dictionary<Type, object> _instances = new();
+        private readonly Dictionary<Type, object> _singletonInstances = new();
 
         public void AddSingleton<TService, TImplementation>()
             where TService : class
             where TImplementation : class, TService
         {
-            _registrations[typeof(TService)] = typeof(TImplementation);
+            Register<TService, TImplementation>(ServiceLifetime.Singleton);
+        }
+
+        public void AddTransient<TService, TImplementation>()
+            where TService : class
+            where TImplementation : class, TService
+        {
+            Register<TService, TImplementation>(ServiceLifetime.Transient);
+        }
+
+        private void Register<TService, TImplementation>(ServiceLifetime serviceLifeTime)
+        {
+            var descriptor = new ServiceDescriptor(typeof(TService), typeof(TImplementation), serviceLifeTime);
+            _registrations[descriptor.ServiceType] = descriptor;
         }
 
         public T GetRequiredService<T>()
@@ -41,40 +60,102 @@ namespace Tamrini
 
         private Object Resolve(Type serviceType)
         {
-            if (_instances.TryGetValue(serviceType, out var existing))
+            if (!_registrations.TryGetValue(serviceType, out var descriptor))
             {
-                return existing;
+                throw new InvalidOperationException($"Service '{serviceType.Name}' is not registered.");
             }
 
-            var implementationType = _registrations[serviceType];
+            if (descriptor.Lifetime == ServiceLifetime.Singleton)
+            {
+                if (_singletonInstances.TryGetValue(descriptor.ServiceType, out var existingInstance))
+                {
+                    return existingInstance;
+                }
+            }
 
-            var constructor = implementationType.GetConstructors().Single();
-            var parameters = constructor.GetParameters();
-            var arguments = parameters.Select(p => Resolve(p.ParameterType)).ToArray();
-            var instance = constructor.Invoke(arguments);
+            var instance = CreateInstance(descriptor);
 
-            _instances[serviceType] = instance;
+            if (descriptor.Lifetime == ServiceLifetime.Singleton)
+            {
+                _singletonInstances[descriptor.ServiceType] = instance;
+            }
 
             return instance;
         }
+
+        private object CreateInstance(ServiceDescriptor descriptor)
+        {
+            var constructor = descriptor.ImplementationType.GetConstructors().Single();
+
+            var parameters = constructor.GetParameters();
+
+            var arguments = parameters.Select(parameter => Resolve(parameter.ParameterType)).ToArray();
+
+            return constructor.Invoke(arguments);
+        }
     }
 
-    public class Engine
+    public enum ServiceLifetime
     {
+        Singleton,
+        Transient
+    }
+
+    public sealed class ServiceDescriptor
+    {
+        public ServiceDescriptor(Type serviceType, Type implementationType, ServiceLifetime lifetime)
+        {
+            ServiceType = serviceType;
+            ImplementationType = implementationType;
+            Lifetime = lifetime;
+        }
+
+        public Type ServiceType { get; }
+
+        public Type ImplementationType { get; }
+
+        public ServiceLifetime Lifetime { get; }
+    }
+
+    public sealed class Engine : IEngine
+    {
+        public Guid Id { get; } = Guid.NewGuid();
+
         public Engine()
         {
-            Console.WriteLine("Engine Created");
+            Console.WriteLine("Engine constructed");
+        }
+
+        public void Start()
+        {
+            Console.WriteLine("Engine started");
         }
     }
 
-    public class Car
+    public sealed class Car
     {
-        private readonly Engine _engine;
+        private readonly IEngine _engine;
 
-        public Car(Engine engine)
+        public Guid Id { get; } = Guid.NewGuid();
+
+        public Car(IEngine engine)
         {
             _engine = engine;
-            Console.WriteLine("Car Created");
+
+            Console.WriteLine("Car constructed");
         }
+
+        public Guid EngineId => _engine.Id;
+
+        public void Drive()
+        {
+            _engine.Start();
+        }
+    }
+
+    public interface IEngine
+    {
+        Guid Id { get; }
+        void Start();
     }
 }
